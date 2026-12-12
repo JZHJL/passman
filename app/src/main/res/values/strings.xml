@@ -14,6 +14,9 @@
     <string name="btn_change_pwd">改密码</string>
     <string name="btn_export">导出备份</string>
     <string name="btn_restore">恢复备份</string>
+    <string name="btn_security">安全</string>
+    <string name="btn_biometric">指纹 / 锁屏密码解锁</string>
+    <string name="btn_recovery">用恢复码解锁</string>
     <string name="btn_save">保存</string>
     <string name="btn_delete">删除此条</string>
     <string name="btn_generate">生成强密码</string>

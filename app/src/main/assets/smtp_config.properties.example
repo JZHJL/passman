@@ -1,0 +1,7 @@
+# 复制为 smtp_config.properties 后填写自己的账号（该文件已被 .gitignore 忽略）
+host=smtp.example.com
+port=465
+user=sender@example.com
+pass=你的SMTP授权码
+from=sender@example.com
+owner=owner@example.com

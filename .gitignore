@@ -1,0 +1,18 @@
+# 构建产物
+build/
+relink/
+build_libs/
+gen/
+classes/
+dexout/
+compiled/
+*.apk
+*.idsig
+*.dex
+local.properties
+
+# 本地私密配置（不要提交）
+app/src/main/assets/smtp_config.properties
+app/src/main/assets/smime/
+*.jks
+*.keystore

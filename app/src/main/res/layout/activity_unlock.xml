@@ -83,6 +83,24 @@
             android:textSize="16sp"
             android:layout_marginTop="24dp" />
 
+        <Button
+            android:id="@+id/btn_biometric"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_biometric"
+            android:textSize="16sp"
+            android:visibility="gone"
+            android:layout_marginTop="12dp" />
+
+        <Button
+            android:id="@+id/btn_recovery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_recovery"
+            android:textSize="14sp"
+            android:visibility="gone"
+            android:layout_marginTop="12dp" />
+
         <TextView
             android:id="@+id/tv_error"
             android:layout_width="match_parent"

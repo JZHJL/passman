@@ -10,11 +10,12 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
-import java.security.PrivateKey;
+import java.util.Arrays;
 
 /**
- * 应用全局：解锁后私钥放这里（内存）
- * 锁定 = 置空，数据立刻变回密文
+ * 应用全局：解锁后主密钥 MK 的字节放这里（内存）。
+ * MK 是 32 字节可擦除数组 —— 锁定 = Arrays.fill 填零 + 置空，
+ * 堆里不残留明文（这是 v2 相对 v1 的关键改进：v1 的 RSA 私钥对象擦不掉）。
  *
  * 自动锁：整个应用切到后台超过 AUTO_LOCK_MS 未回来，自动锁定并回解锁页
  * （按应用整体判断，而不是单个界面 —— 在添加/编辑页停留多久都不算“挂后台”）
@@ -24,7 +25,8 @@ public class PassManApp extends Application {
     /** 后台停留超过 1 分钟再回来，需要重新输密码 */
     private static final long AUTO_LOCK_MS = 60_000;
 
-    private static PrivateKey currentKey;
+    /** 解锁后的主密钥 MK（v2）。null = 未解锁/已锁定 */
+    private static byte[] mkBytes;
     /** 进入后台的时刻，-1 = 当前在前台 */
     private static long backgroundSince = -1;
     /** 供静态 lock() 清理剪贴板用 */
@@ -72,16 +74,22 @@ public class PassManApp extends Application {
         });
     }
 
-    public static void setPrivateKey(PrivateKey key) {
-        currentKey = key;
+    /** 解锁成功后设置 MK（持有 byte[] 引用，锁定时可填零擦除） */
+    public static void setMk(byte[] mk) {
+        mkBytes = mk;
     }
 
-    public static PrivateKey getPrivateKey() {
-        return currentKey;
+    /** 当前 MK 字节；null = 未解锁。调用方用完不要存引用 */
+    public static byte[] getMk() {
+        return mkBytes;
     }
 
+    /** 锁定：MK 填零擦除 + 置空，清剪贴板 */
     public static void lock() {
-        currentKey = null;
+        if (mkBytes != null) {
+            Arrays.fill(mkBytes, (byte) 0);
+            mkBytes = null;
+        }
         clearPassmanClipboard();
     }
 

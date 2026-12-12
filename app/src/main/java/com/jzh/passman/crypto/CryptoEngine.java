@@ -1,8 +1,11 @@
 package com.jzh.passman.crypto;
 
 import java.security.Key;
+import java.security.KeyFactory;
 import java.security.PrivateKey;
 import java.security.PublicKey;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.util.Arrays;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
@@ -11,6 +14,10 @@ import javax.crypto.spec.GCMParameterSpec;
  * 加解密引擎：
  * - 数据本体用 AES-256-GCM（认证加密，防篡改）
  * - 数据密钥用 RSA-OAEP 封装（非对称层管密钥）
+ *
+ * v2 起：RSA 解密分两路 ——
+ *   rsaDecrypt    ：标准 JCA（v1 迁移时解旧私钥用）
+ *   rsaDecryptKs  ：AndroidKeyStore provider（v2 运行时，解密在 TEE 内完成）
  */
 public class CryptoEngine {
 
@@ -48,9 +55,30 @@ public class CryptoEngine {
         return c.doFinal(data);
     }
 
+    /** RSA-OAEP 私钥解密（标准 JCA，v1 迁移解旧私钥用） */
     public static byte[] rsaDecrypt(PrivateKey priv, byte[] data) throws Exception {
         Cipher c = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
         c.init(Cipher.DECRYPT_MODE, priv);
         return c.doFinal(data);
+    }
+
+    /** RSA-OAEP 私钥解密（显式 AndroidKeyStore provider，v2 运行时用，TEE 内完成） */
+    public static byte[] rsaDecryptKs(PrivateKey priv, byte[] data) throws Exception {
+        Cipher c = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding", "AndroidKeyStore");
+        c.init(Cipher.DECRYPT_MODE, priv);
+        return c.doFinal(data);
+    }
+
+    /** PKCS#8 DER -> PrivateKey（v1 迁移用） */
+    public static PrivateKey parsePrivateKey(byte[] der) throws Exception {
+        KeyFactory kf = KeyFactory.getInstance("RSA");
+        return kf.generatePrivate(new PKCS8EncodedKeySpec(der));
+    }
+
+    /** 敏感字节数组用后即焚（填零，让 GC 前堆里不残留明文） */
+    public static void wipe(byte[]... arrays) {
+        for (byte[] a : arrays) {
+            if (a != null) Arrays.fill(a, (byte) 0);
+        }
     }
 }

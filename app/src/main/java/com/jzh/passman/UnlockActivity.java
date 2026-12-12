@@ -1,39 +1,45 @@
 package com.jzh.passman;
 
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.jzh.passman.crypto.CryptoEngine;
 import com.jzh.passman.crypto.KeyManager;
+import com.jzh.passman.crypto.SessionManager;
 
 /**
- * 解锁页：首次运行 = 设置主/副密码；之后 = 解锁
+ * 解锁页（2.1）：
+ * - 首次运行 = 设置主/副密码，并展示一次性恢复码
+ * - 之后 = 主/副密码解锁；若已启用，可用指纹/人脸/锁屏凭证快速解锁
+ * - 忘记密码时可用恢复码解锁（同设备自救）
  */
 public class UnlockActivity extends SecureActivity {
 
     private KeyManager keyManager;
     private EditText etMaster, etMasterConfirm, etSecond, etSecondConfirm;
-    private Button btnUnlock;
+    private Button btnUnlock, btnBiometric, btnRecovery;
     private TextView tvError, tvSetupHint;
 
     private static final int MAX_FAILS = 5;
     private static final long LOCK_MS = 30_000;
-    // 限流状态落盘：杀进程/重启后计数不归零，防止无限试密码
     private static final String GUARD_PREFS = "unlock_guard";
     private static final String K_FAILS = "fail_count";
     private static final String K_LOCK_UNTIL = "lock_until";
     private SharedPreferences guardPrefs;
     private int failCount = 0;
     private long lockUntil = 0;
-    /** 实例 Handler：配合 onDestroy 移除回调，防止延迟任务持有 Activity */
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     @Override
@@ -47,16 +53,16 @@ public class UnlockActivity extends SecureActivity {
         etSecond = findViewById(R.id.et_second);
         etSecondConfirm = findViewById(R.id.et_second_confirm);
         btnUnlock = findViewById(R.id.btn_unlock);
+        btnBiometric = findViewById(R.id.btn_biometric);
+        btnRecovery = findViewById(R.id.btn_recovery);
         tvError = findViewById(R.id.tv_error);
         tvSetupHint = findViewById(R.id.tv_setup_hint);
 
-        // 从持久化恢复限流状态（杀进程/重启后依然生效）
         guardPrefs = getSharedPreferences(GUARD_PREFS, MODE_PRIVATE);
         failCount = guardPrefs.getInt(K_FAILS, 0);
         lockUntil = guardPrefs.getLong(K_LOCK_UNTIL, 0);
         long remain = lockUntil - System.currentTimeMillis();
         if (remain > 0) {
-            // 还在锁定期：UI 禁用 + 逻辑拒绝（doUnlock 里的 lockUntil 检查是最后一道）
             btnUnlock.setEnabled(false);
             handler.postDelayed(() -> btnUnlock.setEnabled(true), remain);
         }
@@ -67,6 +73,20 @@ public class UnlockActivity extends SecureActivity {
             etMasterConfirm.setVisibility(View.VISIBLE);
             etSecondConfirm.setVisibility(View.VISIBLE);
             btnUnlock.setText(R.string.btn_create);
+        } else {
+            // 已初始化：按能力显示生物识别 / 恢复码入口
+            if (SessionManager.isEnabled(this)) {
+                btnBiometric.setVisibility(View.VISIBLE);
+                btnBiometric.setOnClickListener(v -> doBiometric());
+            }
+            if (keyManager.hasRecoveryCode()) {
+                btnRecovery.setVisibility(View.VISIBLE);
+                btnRecovery.setOnClickListener(v -> showRecoveryDialog());
+            }
+            // 有会话就自动弹一次人脸/指纹
+            if (SessionManager.isEnabled(this) && System.currentTimeMillis() >= lockUntil) {
+                handler.postDelayed(this::doBiometric, 300);
+            }
         }
 
         btnUnlock.setOnClickListener(v -> {
@@ -78,7 +98,7 @@ public class UnlockActivity extends SecureActivity {
         });
     }
 
-    /** 首次设置：校验主/副密码一致性 + 长度，然后生成密钥对 */
+    /** 首次设置：校验主/副密码一致性 + 长度，生成密钥对，展示恢复码 */
     private void doCreate() {
         String master = etMaster.getText().toString();
         String confirm = etMasterConfirm.getText().toString();
@@ -101,23 +121,24 @@ public class UnlockActivity extends SecureActivity {
             showError(getString(R.string.error_pwd_short));
             return;
         }
+        String recoveryCode;
         try {
-            keyManager.init(master, second);
+            recoveryCode = keyManager.init(master, second);
         } catch (Exception e) {
             showError("初始化失败：" + e.getMessage());
             return;
         }
-        // 创建成功，直接用主副密码解锁（理论必然成功）
         try {
-            PassManApp.setPrivateKey(keyManager.unlock(master, second));
-            goMain();
+            PassManApp.setMk(keyManager.unlock(master, second));
+            clearInputs();
         } catch (Exception e) {
-            // 极不可能：密钥已写入但解封失败，让用户回到解锁页重新输入
             showError("保险库已创建，请重新输入密码解锁");
+            return;
         }
+        showRecoveryCodeDialog(recoveryCode, this::goMain);
     }
 
-    /** 解锁：主+副密码解封私钥 */
+    /** 解锁：主+副密码解封 MK */
     private void doUnlock() {
         long now = System.currentTimeMillis();
         if (now < lockUntil) {
@@ -131,10 +152,11 @@ public class UnlockActivity extends SecureActivity {
             return;
         }
         try {
-            PassManApp.setPrivateKey(keyManager.unlock(master, second));
+            PassManApp.setMk(keyManager.unlock(master, second));
             failCount = 0;
             guardPrefs.edit().putInt(K_FAILS, 0).putLong(K_LOCK_UNTIL, 0).apply();
-            goMain();
+            clearInputs();
+            maybeOfferBiometric();
         } catch (Exception e) {
             failCount++;
             if (failCount >= MAX_FAILS) {
@@ -151,10 +173,109 @@ public class UnlockActivity extends SecureActivity {
         }
     }
 
+    /** 密码解锁成功后：若可用且未启用，询问是否开启生物识别快速解锁 */
+    private void maybeOfferBiometric() {
+        if (SessionManager.isEnabled(this) || !SessionManager.isAvailable(this)) {
+            goMain();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("开启快速解锁？")
+                .setMessage("已支持强生物识别 / 锁屏密码。开启后 12 小时内可用指纹或人脸解锁，"
+                        + "不用每次输主、副两个密码。主/副密码仍是冷启动与恢复的根，不会失效。")
+                .setPositiveButton("开启", (d, w) -> {
+                    try {
+                        SessionManager.enable(this, PassManApp.getMk());
+                        Toast.makeText(this, "已开启快速解锁", Toast.LENGTH_SHORT).show();
+                    } catch (Exception e) {
+                        Toast.makeText(this, "开启失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                    goMain();
+                })
+                .setNegativeButton("暂不", (d, w) -> goMain())
+                .show();
+    }
+
+    /** 锁屏凭证 / 指纹解锁 */
+    private void doBiometric() {
+        Intent i = SessionManager.confirmIntent(this);
+        if (i == null) {
+            Toast.makeText(this, "本机未设置安全锁屏", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            startActivityForResult(i, SessionManager.REQ_CREDENTIAL);
+        } catch (Exception e) {
+            // 静默回退到密码框
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == SessionManager.REQ_CREDENTIAL && resultCode == RESULT_OK) {
+            try {
+                PassManApp.setMk(SessionManager.decryptAfterAuth(this));
+                clearInputs();
+                goMain();
+            } catch (Exception e) {
+                showError("会话密钥已过期，请用主/副密码解锁");
+            }
+        }
+    }
+
+    /** 恢复码解锁 */
+    private void showRecoveryDialog() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        layout.setPadding(pad, pad / 4, pad, 0);
+        EditText et = new EditText(this);
+        et.setHint("恢复码（含 - 分隔）");
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        et.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        layout.addView(et);
+        new AlertDialog.Builder(this)
+                .setTitle("用恢复码解锁")
+                .setMessage("输入创建保险库时保存的恢复码。仅能恢复本机数据，"
+                        + "换机恢复请用加密备份 + 私钥文件。")
+                .setView(layout)
+                .setPositiveButton("解锁", (d, w) -> {
+                    try {
+                        byte[] mk = keyManager.unlockWithRecoveryCode(et.getText().toString());
+                        PassManApp.setMk(mk);
+                        clearInputs();
+                        Toast.makeText(this, "已用恢复码解锁", Toast.LENGTH_SHORT).show();
+                        goMain();
+                    } catch (Exception e) {
+                        Toast.makeText(this, "恢复码不正确", Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 展示恢复码（一次性），确认后回调 */
+    private void showRecoveryCodeDialog(String code, Runnable onDone) {
+        new AlertDialog.Builder(this)
+                .setTitle("请保存你的恢复码")
+                .setMessage("这是唯一一次完整显示。请抄到纸上或存到与手机分开的安全处。\n\n"
+                        + code + "\n\n忘记主/副密码时，用它在本机解锁。")
+                .setCancelable(false)
+                .setPositiveButton("我已抄写", (d, w) -> onDone.run())
+                .show();
+    }
+
+    private void clearInputs() {
+        if (etMaster != null) etMaster.getText().clear();
+        if (etSecond != null) etSecond.getText().clear();
+        if (etMasterConfirm != null) etMasterConfirm.getText().clear();
+        if (etSecondConfirm != null) etSecondConfirm.getText().clear();
+    }
+
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        // 移除所有延迟回调：解锁页销毁后不再持有 Activity 引用
         handler.removeCallbacksAndMessages(null);
     }
 

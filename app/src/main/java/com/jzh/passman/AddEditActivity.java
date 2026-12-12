@@ -9,11 +9,11 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Toast;
 
+import com.jzh.passman.crypto.KeyManager;
 import com.jzh.passman.db.DbHelper;
 import com.jzh.passman.db.Entry;
 import com.jzh.passman.util.PasswordGenerator;
 
-import java.security.PrivateKey;
 import java.security.PublicKey;
 
 /**
@@ -32,7 +32,7 @@ public class AddEditActivity extends SecureActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_add_edit);
 
-        if (PassManApp.getPrivateKey() == null) {
+        if (PassManApp.getMk() == null) {
             startActivity(new Intent(this, UnlockActivity.class));
             finish();
             return;
@@ -113,8 +113,8 @@ public class AddEditActivity extends SecureActivity {
 
     private void loadEntry(long id) {
         try {
-            PrivateKey priv = PassManApp.getPrivateKey();
-            Entry e = db.getEntry(priv, id);
+            byte[] mk = PassManApp.getMk();
+            Entry e = db.getEntry(mk, id);
             if (e != null) {
                 etSite.setText(e.site);
                 etUsername.setText(e.username);
@@ -133,7 +133,8 @@ public class AddEditActivity extends SecureActivity {
             return;
         }
         try {
-            PublicKey pub = new com.jzh.passman.crypto.KeyManager(this).getPublicKey();
+            PublicKey pub = KeyManager.getKeystorePublicKey();
+            byte[] mk = PassManApp.getMk();
             Entry e = new Entry();
             e.id = editId;
             e.site = site;
@@ -142,9 +143,9 @@ public class AddEditActivity extends SecureActivity {
             e.note = etNote.getText().toString();
 
             if (editId > 0) {
-                db.updateEntry(pub, e);
+                db.updateEntry(mk, pub, e);
             } else {
-                db.addEntry(pub, e);
+                db.addEntry(mk, pub, e);
             }
             finish();
         } catch (Exception ex) {
