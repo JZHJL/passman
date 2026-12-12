@@ -53,3 +53,7 @@ versionCode 4 / versionName 2.1；`AndroidManifest.xml` 同时声明版本号（
 - 开启快速解锁后，冷启动是否弹出系统认证并成功解出 MK；
 - StrongBox 机型上安全级别显示是否正确、RSA 生成是否明显变慢；
 - 恢复码在本机解锁是否可用；S/MIME 备份→恢复全链路。
+
+## 许可证
+
+本项目以 **MIT** 许可证开源，详见 [LICENSE](LICENSE)。
